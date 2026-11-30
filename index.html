@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5A1414">
+<meta name="robots" content="noindex">
+<title>Quét vé · HumberVSA</title>
+<!--
+  Trang quét vé bằng camera điện thoại cho BTC — HumberVSA Movie Night.
+  - Đặt file này lên GitHub Pages (xem HUONG_DAN_DEMO.md). Không cần sửa gì trong file.
+  - Địa chỉ Web App được truyền qua link "#api=..." từ trang check-in, hoặc dán tay ở màn hình cài đặt.
+  - Giải mã QR: BarcodeDetector có sẵn của trình duyệt (Android Chrome), nếu không có thì dùng jsQR (iPhone).
+-->
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<style>
+  :root { --red:#942929; --wine:#5A1414; --deep:#2A0A0B; --cream:#FFEEC1; --gold:#E9C46A;
+          --ok:#2E7D32; --warn:#E65100; --bad:#B71C1C; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body { background:var(--deep); color:var(--cream); font:16px/1.45 Arial,Helvetica,sans-serif;
+         padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  header { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px;
+           background:var(--wine); border-bottom:2px dashed var(--gold); }
+  header .t { font-family:Georgia,'Times New Roman',serif; font-weight:bold; font-size:18px; }
+  header .s { font-size:12px; opacity:.8; }
+  .chip { font-size:11px; font-weight:bold; padding:3px 8px; border-radius:6px; background:#FFE082; color:#5C4400; }
+  .stats { text-align:right; font-size:13px; white-space:nowrap; }
+  .stats b { font-size:18px; color:var(--gold); }
+  main { max-width:520px; margin:0 auto; padding:14px 14px 28px; }
+  .view { display:none; } .view.on { display:block; }
+  .card { background:var(--wine); border-radius:14px; padding:16px; margin-bottom:14px; }
+  h2 { font-family:Georgia,serif; margin:0 0 6px; font-size:22px; }
+  p.m, .m { font-size:14px; opacity:.85; margin:6px 0; }
+  label { display:block; font-size:13px; opacity:.85; margin:10px 0 6px; }
+  input { width:100%; font-size:18px; padding:12px; border-radius:10px; border:2px solid var(--gold);
+          background:#fff; color:#222; }
+  input.pin { text-align:center; letter-spacing:6px; font-size:24px; }
+  button { width:100%; font-size:17px; font-weight:bold; padding:14px; border:0; border-radius:12px;
+           background:var(--cream); color:var(--wine); margin-top:10px; min-height:48px; }
+  button.ghost { background:transparent; color:var(--cream); border:2px solid rgba(255,238,193,.5); }
+  button:disabled { opacity:.5; }
+  .err { color:#FFB4A8; font-size:14px; min-height:20px; margin-top:8px; }
+  .cam { position:relative; width:100%; aspect-ratio:1/1; background:#000; border-radius:16px; overflow:hidden; }
+  .cam video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .frame { position:absolute; inset:14%; border:3px solid var(--cream); border-radius:18px;
+           box-shadow:0 0 0 999px rgba(0,0,0,.35); pointer-events:none; transition:border-color .2s; }
+  .frame.hit { border-color:#7CFC8A; }
+  .camtip { position:absolute; left:0; right:0; bottom:10px; text-align:center; font-size:13px; text-shadow:0 1px 2px #000; }
+  .torch { position:absolute; top:10px; right:10px; width:auto; min-height:0; margin:0; padding:8px 12px;
+           font-size:14px; border-radius:20px; background:rgba(0,0,0,.55); color:#fff; display:none; }
+  .start { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+           gap:10px; padding:24px; text-align:center; background:var(--wine); }
+  .start button { max-width:280px; }
+  .result { border-radius:16px; padding:16px; margin:14px 0; text-align:center; background:var(--wine); min-height:96px; }
+  .result .big { font-size:22px; font-weight:bold; line-height:1.25; }
+  .result .name { font-family:Georgia,serif; font-size:22px; font-weight:bold; margin-top:6px; word-break:break-word; }
+  .result .sub { font-size:14px; margin-top:4px; opacity:.95; }
+  .result.ok { background:var(--ok); color:#fff; } .result.warn { background:var(--warn); color:#fff; }
+  .result.bad { background:var(--bad); color:#fff; } .result.busy { background:#3a2a2a; }
+  .row { display:flex; gap:8px; } .row input { flex:1; text-transform:uppercase; font-size:16px; letter-spacing:1px; }
+  .row button { width:auto; margin:0; padding:0 16px; }
+  .links { display:flex; gap:10px; margin-top:6px; } .links button { margin-top:0; font-size:14px; padding:10px; }
+  @media (prefers-reduced-motion: reduce) { .frame { transition:none; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="t" id="evName">Quét vé · HumberVSA</div>
+    <div class="s">Máy quét check-in của BTC <span class="chip" id="demoChip" hidden>DEMO</span></div>
+  </div>
+  <div class="stats" id="stats" hidden>Đã vào<br><b id="statNum">0/0</b></div>
+</header>
+
+<main>
+  <!-- 1. Cài đặt: địa chỉ Web App -->
+  <section class="view" id="vSetup">
+    <div class="card">
+      <h2>Kết nối Web App</h2>
+      <p class="m">Mở trang này bằng nút <b>“📷 Mở máy quét camera”</b> trên trang check-in của BTC để tự kết nối.
+        Hoặc dán URL Web App (kết thúc bằng <b>/exec</b>) vào ô dưới.</p>
+      <label for="apiInput">URL Web App</label>
+      <input id="apiInput" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec">
+      <button id="apiSave">Kết nối</button>
+      <div class="err" id="apiErr"></div>
+    </div>
+  </section>
+
+  <!-- 2. Mở khóa bằng PIN -->
+  <section class="view" id="vPin">
+    <div class="card">
+      <h2>Mở khóa máy quét</h2>
+      <p class="m">Nhập PIN của BTC một lần. Máy này sẽ nhớ cho tới khi bạn bấm “Khóa máy” hoặc PIN được đổi.</p>
+      <label for="pinInput">PIN</label>
+      <input id="pinInput" class="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
+      <button id="pinBtn">Mở khóa</button>
+      <div class="err" id="pinErr"></div>
+      <button class="ghost" id="changeApi1">Đổi Web App</button>
+    </div>
+  </section>
+
+  <!-- 3. Quét -->
+  <section class="view" id="vScan">
+    <div class="cam">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="frame" id="frame"></div>
+      <div class="camtip" id="camTip">Đưa mã QR trên vé vào khung</div>
+      <button class="torch" id="torchBtn" type="button">🔦 Đèn</button>
+      <div class="start" id="startBox">
+        <div style="font-size:42px">📷</div>
+        <div><b>Bật camera để quét vé</b></div>
+        <div class="m">Trình duyệt sẽ hỏi quyền dùng camera — chọn <b>Cho phép</b>.</div>
+        <button id="startBtn">Bắt đầu quét</button>
+        <div class="err" id="camErr"></div>
+      </div>
+    </div>
+
+    <div class="result" id="result"><div class="big">Sẵn sàng</div><div class="sub">Quét vé hoặc nhập mã bên dưới</div></div>
+
+    <div class="card">
+      <label for="codeInput" style="margin-top:0">Nhập mã vé thủ công (khi QR hỏng)</label>
+      <div class="row">
+        <input id="codeInput" autocomplete="off" autocapitalize="characters" placeholder="HVSA-XMAS-XXXXXX">
+        <button id="codeBtn">Check-in</button>
+      </div>
+    </div>
+    <div class="links">
+      <button class="ghost" id="lockBtn">🔒 Khóa máy</button>
+      <button class="ghost" id="changeApi2">Đổi Web App</button>
+    </div>
+  </section>
+</main>
+
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const API_RE = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/;
+  const store = {
+    get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+    set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} }
+  };
+  let API = '', TOKEN = '';
+  let stream = null, track = null, detector = null, running = false, busy = false, torchOn = false;
+  let lastCode = '', lastAt = 0, canvas = null, ctx = null, audio = null;
+
+  // ---------- Kết nối Web App ----------
+  function readHash() {
+    const m = location.hash.match(/api=([^&]+)/);
+    if (!m) return;
+    const u = decodeURIComponent(m[1]);
+    if (API_RE.test(u)) store.set('vvn_api', u);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  async function call(action, payload) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      // Không đặt Content-Type → trình duyệt gửi text/plain, Apps Script nhận được mà không vướng CORS.
+      const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action }, payload || {})), signal: ctl.signal });
+      if (!res.ok) throw new Error('Máy chủ trả lỗi ' + res.status);
+      return await res.json();
+    } catch (e) {
+      throw new Error(e.name === 'AbortError' ? 'Hết thời gian chờ — kiểm tra mạng' : (e.message || 'Lỗi mạng'));
+    } finally { clearTimeout(timer); }
+  }
+
+  function show(id) {
+    for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === id);
+    if (id !== 'vScan') stopCamera();
+  }
+
+  async function connect(u) {
+    $('apiErr').textContent = 'Đang kết nối…';
+    API = u;
+    try {
+      const r = await call('ping');
+      if (!r || !r.ok) throw new Error((r && r.error) || 'Không phải Web App check-in');
+      store.set('vvn_api', u);
+      $('evName').textContent = r.event || 'Quét vé';
+      $('demoChip').hidden = !r.demo;
+      $('apiErr').textContent = '';
+      return true;
+    } catch (e) {
+      $('apiErr').textContent = 'Không kết nối được: ' + e.message + '. Kiểm tra Web App đã deploy với quyền “Anyone”.';
+      show('vSetup');
+      return false;
+    }
+  }
+
+  async function boot() {
+    readHash();
+    API = store.get('vvn_api');
+    TOKEN = store.get('vvn_token');
+    if (!API) { show('vSetup'); return; }
+    if (!(await connect(API))) return;
+    if (!TOKEN) { show('vPin'); return; }
+    show('vScan');
+    refreshStats();
+  }
+
+  $('apiSave').onclick = async () => {
+    const u = $('apiInput').value.trim();
+    if (!API_RE.test(u)) { $('apiErr').textContent = 'URL phải có dạng https://script.google.com/macros/s/…/exec'; return; }
+    if (await connect(u)) { TOKEN ? (show('vScan'), refreshStats()) : show('vPin'); }
+  };
+  const changeApi = () => { store.set('vvn_api', ''); $('apiInput').value = API; show('vSetup'); };
+  $('changeApi1').onclick = changeApi; $('changeApi2').onclick = changeApi;
+
+  // ---------- PIN ----------
+  $('pinBtn').onclick = async () => {
+    const pin = $('pinInput').value.trim();
+    if (!pin) return;
+    $('pinBtn').disabled = true; $('pinErr').textContent = 'Đang kiểm tra…';
+    try {
+      const r = await call('unlock', { pin });
+      if (!r.ok) { $('pinErr').textContent = r.error || 'Sai PIN'; return; }
+      TOKEN = r.token; store.set('vvn_token', TOKEN);
+      $('pinInput').value = ''; $('pinErr').textContent = '';
+      show('vScan'); refreshStats();
+    } catch (e) { $('pinErr').textContent = e.message; }
+    finally { $('pinBtn').disabled = false; }
+  };
+  $('pinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('pinBtn').click(); });
+  $('lockBtn').onclick = () => { TOKEN = ''; store.set('vvn_token', ''); show('vPin'); };
+
+  // ---------- Camera ----------
+  async function startCamera() {
+    $('camErr').textContent = '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $('camErr').textContent = 'Trình duyệt này không hỗ trợ camera. Hãy mở bằng Safari (iPhone) hoặc Chrome (Android).';
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+    } catch (e) {
+      $('camErr').textContent = e.name === 'NotAllowedError'
+        ? 'Chưa được phép dùng camera. Vào cài đặt trình duyệt → cho phép Camera cho trang này, rồi thử lại.'
+        : 'Không mở được camera: ' + (e.message || e.name);
+      return;
+    }
+    const video = $('video');
+    video.srcObject = stream;
+    try { await video.play(); } catch (e) {}
+    track = stream.getVideoTracks()[0];
+    const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+    $('torchBtn').style.display = caps && caps.torch ? 'block' : 'none';
+    if ('BarcodeDetector' in window) {
+      try {
+        const f = await window.BarcodeDetector.getSupportedFormats();
+        if (f.includes('qr_code')) detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch (e) { detector = null; }
+    }
+    if (!detector && typeof window.jsQR !== 'function') {
+      $('camErr').textContent = 'Không tải được bộ đọc QR (cần Internet). Vẫn có thể nhập mã thủ công.';
+    }
+    $('startBox').style.display = 'none';
+    running = true;
+    loop();
+  }
+
+  function stopCamera() {
+    running = false;
+    if (stream) { for (const t of stream.getTracks()) t.stop(); }
+    stream = null; track = null; torchOn = false;
+    const sb = $('startBox'); if (sb) sb.style.display = 'flex';
+  }
+
+  $('startBtn').onclick = () => { unlockAudio(); startCamera(); };
+  $('torchBtn').onclick = async () => {
+    if (!track) return;
+    torchOn = !torchOn;
+    try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch (e) { torchOn = false; }
+    $('torchBtn').textContent = torchOn ? '🔦 Tắt đèn' : '🔦 Đèn';
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && running) stopCamera();
+  });
+
+  async function decodeFrame(video) {
+    if (detector) {
+      try { const r = await detector.detect(video); return r.length ? r[0].rawValue : null; }
+      catch (e) { detector = null; }
+    }
+    if (typeof window.jsQR !== 'function') return null;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    const side = Math.min(vw, vh), size = Math.min(720, side);
+    if (!canvas) { canvas = document.createElement('canvas'); ctx = canvas.getContext('2d', { willReadFrequently: true }); }
+    canvas.width = size; canvas.height = size;
+    ctx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, size, size);
+    const img = ctx.getImageData(0, 0, size, size);
+    const r = window.jsQR(img.data, size, size, { inversionAttempts: 'dontInvert' });
+    return r ? r.data : null;
+  }
+
+  async function loop() {
+    if (!running) return;
+    const video = $('video');
+    if (!busy && video.readyState >= 2) {
+      const text = await decodeFrame(video);
+      if (text) onDetected(text);
+    }
+    setTimeout(() => requestAnimationFrame(loop), detector ? 150 : 110);
+  }
+
+  // Lấy mã vé từ nội dung QR: link Web App "...?t=MÃ" hoặc chính mã vé.
+  function extractCode(text) {
+    try { const u = new URL(text); const t = u.searchParams.get('t'); if (t) return t.trim().toUpperCase(); } catch (e) {}
+    const m = String(text).toUpperCase().match(/[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]{4,}/);
+    return m ? m[0] : '';
+  }
+
+  function onDetected(text) {
+    const code = extractCode(text);
+    const now = Date.now();
+    if (!code) { setResult('bad', '❌ Không phải vé', 'Mã QR này không chứa mã vé.'); beep('bad'); lastCode = text; lastAt = now; return; }
+    // Vé vẫn nằm trong khung → bỏ qua (chỉ quét lại khi vé đã rời khung hơn 3 giây)
+    if (code === lastCode && now - lastAt < 3000) { lastAt = now; return; }
+    lastCode = code; lastAt = now;
+    $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
+    checkIn(code);
+  }
+
+  // ---------- Check-in ----------
+  async function checkIn(code) {
+    busy = true;
+    setResult('busy', 'Đang kiểm tra…', code);
+    try {
+      const r = await call('scan', { code, token: TOKEN });
+      if (r.tokenRejected) { TOKEN = ''; store.set('vvn_token', ''); show('vPin'); $('pinErr').textContent = 'PIN đã được đổi — nhập PIN mới.'; return; }
+      if (r.ok === false) { setResult('bad', '❌ Lỗi', r.error || 'Không xử lý được'); beep('bad'); return; }
+      if (r.result === 'CHECKED_IN') { setResult('ok', '✅ CHECK-IN THÀNH CÔNG', 'Lúc ' + r.checkinAt, r.name); beep('ok'); vibrate(120); refreshStats(); }
+      else if (r.result === 'ALREADY') { setResult('warn', '⚠️ VÉ ĐÃ CHECK-IN RỒI', 'Đã vào lúc ' + r.checkinAt + ' — kiểm tra lại người cầm vé', r.name); beep('warn'); vibrate([250, 120, 250]); }
+      else if (r.result === 'INVALID') { setResult('bad', '❌ VÉ KHÔNG HỢP LỆ', r.message || ('Không tìm thấy mã ' + (r.code || code))); beep('bad'); vibrate([400]); }
+      else { TOKEN = ''; store.set('vvn_token', ''); show('vPin'); }
+    } catch (e) {
+      setResult('bad', '❌ Lỗi kết nối', e.message + ' — quét lại để thử lần nữa.');
+      beep('bad'); lastCode = '';
+    } finally {
+      setTimeout(() => { busy = false; }, 900);
+    }
+  }
+
+  $('codeBtn').onclick = () => {
+    const v = $('codeInput').value.trim().toUpperCase();
+    if (!v) return;
+    unlockAudio();
+    $('codeInput').value = '';
+    lastCode = v; lastAt = Date.now();
+    checkIn(v);
+  };
+  $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('codeBtn').click(); });
+
+  async function refreshStats() {
+    try {
+      const s = await call('stats', { token: TOKEN });
+      if (s.ok) { $('stats').hidden = false; $('statNum').textContent = s.checkedIn + '/' + s.tickets; $('demoChip').hidden = !s.demo; }
+    } catch (e) { /* không quan trọng */ }
+  }
+
+  function setResult(kind, big, sub, name) {
+    const box = $('result');
+    box.className = 'result ' + kind;
+    box.textContent = '';
+    const b = document.createElement('div'); b.className = 'big'; b.textContent = big; box.appendChild(b);
+    if (name) { const n = document.createElement('div'); n.className = 'name'; n.textContent = name; box.appendChild(n); }
+    if (sub) { const s = document.createElement('div'); s.className = 'sub'; s.textContent = sub; box.appendChild(s); }
+  }
+
+  // ---------- Âm thanh & rung ----------
+  function unlockAudio() {
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) { audio = null; }
+  }
+  function tone(freq, start, dur) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.type = 'sine';
+    g.gain.setValueAtTime(0.0001, audio.currentTime + start);
+    g.gain.exponentialRampToValueAtTime(0.3, audio.currentTime + start + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + start + dur);
+    o.connect(g); g.connect(audio.destination);
+    o.start(audio.currentTime + start); o.stop(audio.currentTime + start + dur + 0.02);
+  }
+  function beep(kind) {
+    if (!audio) return;
+    try {
+      if (kind === 'ok') { tone(880, 0, 0.12); tone(1320, 0.12, 0.16); }
+      else if (kind === 'warn') { tone(660, 0, 0.15); tone(660, 0.22, 0.15); }
+      else { tone(220, 0, 0.35); }
+    } catch (e) {}
+  }
+  function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
+
+  boot();
+}
+</script>
+</body>
+</html>
