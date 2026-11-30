@@ -8,8 +8,8 @@
 <title>Quét vé · HumberVSA</title>
 <!--
   Trang quét vé bằng camera điện thoại cho BTC — HumberVSA Movie Night.
-  - Đặt file này lên GitHub Pages (xem HUONG_DAN_DEMO.md). Không cần sửa gì trong file.
-  - Địa chỉ Web App được truyền qua link "#api=..." từ trang check-in, hoặc dán tay ở màn hình cài đặt.
+  - Đặt file này lên GitHub Pages. BTC chỉ cần mở link → nhập PIN một lần → quét.
+  - Địa chỉ Web App được gắn cố định ở WEB_APP_URL bên dưới (mỗi lần deploy MỚI Web App thì sửa lại dòng đó).
   - Giải mã QR: BarcodeDetector có sẵn của trình duyệt (Android Chrome), nếu không có thì dùng jsQR (iPhone).
 -->
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
@@ -134,6 +134,9 @@
 
 <script>
 {
+  // ======== ĐỊA CHỈ WEB APP CHECK-IN (Apps Script → Deploy → Manage deployments → Web app URL) ========
+  const WEB_APP_URL = '';
+  // ====================================================================================================
   const $ = (id) => document.getElementById(id);
   const API_RE = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/;
   const store = {
@@ -191,7 +194,18 @@
 
   async function boot() {
     readHash();
-    API = store.get('vvn_api');
+    if (WEB_APP_URL) {
+      // Đã gắn cố định → không hiện màn hình kết nối, không cho đổi
+      API = WEB_APP_URL;
+      for (const id of ['changeApi1', 'changeApi2', 'apiInput']) $(id).style.display = 'none';
+      document.querySelector('label[for=apiInput]').style.display = 'none';
+      document.querySelector('#vSetup h2').textContent = 'Không kết nối được Web App';
+      document.querySelector('#vSetup p.m').textContent = 'Kiểm tra Internet. Nếu vẫn lỗi: Web App phải được deploy với quyền “Anyone”, và nếu vừa deploy Web App MỚI (URL đổi) thì cần cập nhật WEB_APP_URL trong file index.html.';
+      $('apiSave').textContent = 'Thử lại';
+      $('apiSave').onclick = () => boot();
+    } else {
+      API = store.get('vvn_api');
+    }
     TOKEN = store.get('vvn_token');
     if (!API) { show('vSetup'); return; }
     if (!(await connect(API))) return;
